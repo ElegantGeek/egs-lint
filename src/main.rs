@@ -1,4 +1,4 @@
-// egs-lint — EGS V4.1.0 机械检查器（只读）
+// egs-lint — EGS V4.1.1 机械检查器（只读）
 // 只判硬约束（FAIL→退出码 1）；软指标只报数字（INFO）；WARN 不影响退出码。
 // 不判内容好坏：DUTY 越界、L1/L2/L3、触发词语义仍由 EGS 审查（AI）做。
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-const SPEC: &str = "EGS 4.1.0";
+const SPEC: &str = "EGS 4.1.1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALLOWED_TOP: &[&str] = &[
@@ -554,6 +554,19 @@ fn scan_steps(lines: &[&str], start: usize) -> (usize, Vec<usize>) {
     (total, missing)
 }
 
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    false
+}
+
 // ───────────────────────── 单个 skill 检查 ─────────────────────────
 
 fn lint_skill(path: &Path) -> Report {
@@ -782,9 +795,19 @@ fn lint_skill(path: &Path) -> Report {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut docs: Vec<String> = Vec::new();
     let mut progs: Vec<String> = Vec::new();
+    let mut others: Vec<String> = Vec::new();
     let mut h4_err: Option<String> = None;
     const DOC_NAMES: &[&str] = &["references", "reference", "docs", "doc"];
     const DOC_EXTS: &[&str] = &["md", "mdx", "txt", "rst", "pdf", "doc", "docx"];
+    const PROG_NAMES: &[&str] = &[
+        "Makefile", "makefile", "Dockerfile", "Containerfile", "Justfile", "justfile", "CMakeLists.txt",
+    ];
+    const PROG_EXTS: &[&str] = &[
+        "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "py", "pyw", "js", "mjs", "cjs", "ts", "rb",
+        "pl", "pm", "lua", "php", "rs", "go", "java", "kt", "kts", "c", "cc", "cpp", "cxx", "h", "hh",
+        "hpp", "cs", "swift", "dart", "scala", "exe", "jar", "so", "dll", "dylib", "wasm", "pyc",
+        "class", "toml", "json", "yaml", "yml", "lock", "mod", "sum", "gradle", "mk", "cmake",
+    ];
     match fs::read_dir(dir) {
         Ok(rd) => {
             for e in rd.flatten() {
@@ -800,12 +823,16 @@ fn lint_skill(path: &Path) -> Report {
                     } else {
                         progs.push(format!("{}/", n));
                     }
+                } else if PROG_NAMES.contains(&n.as_str()) {
+                    progs.push(n);
                 } else {
                     let ext = lower.rsplit('.').next().unwrap_or("");
                     if DOC_EXTS.contains(&ext) {
                         docs.push(n);
-                    } else {
+                    } else if PROG_EXTS.contains(&ext) || is_executable(&e.path()) {
                         progs.push(n);
+                    } else {
+                        others.push(n);
                     }
                 }
             }
@@ -814,16 +841,23 @@ fn lint_skill(path: &Path) -> Report {
     }
     docs.sort();
     progs.sort();
+    others.sort();
     if let Some(e) = h4_err {
         checks.push(Check::fail("H4", "单正文", e));
-    } else if !docs.is_empty() {
+    } else if !docs.is_empty() || !others.is_empty() {
+        let mut parts: Vec<String> = Vec::new();
+        if !docs.is_empty() {
+            parts.push(format!("另有文档 {} 项：{}", docs.len(), docs.join(", ")));
+        }
+        if !others.is_empty() {
+            parts.push(format!("非程序化配套 {} 项：{}", others.len(), others.join(", ")));
+        }
         checks.push(Check::fail(
             "H4",
             "单正文",
             format!(
-                "除 SKILL.md 外还有文档 {} 项：{}（正文只许 SKILL.md；程序化配套可留，见 PROG）",
-                docs.len(),
-                docs.join(", ")
+                "{}（正文只许 SKILL.md；只可带程序化配套：代码/脚本/可执行/工程文件，见 PROG）",
+                parts.join("；")
             ),
         ));
     } else if progs.is_empty() {
@@ -1183,7 +1217,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn usage() {
     println!(
-        "egs-lint {} — EGS V4.1.0 机械检查器（只读，不改文件）\n\
+        "egs-lint {} — EGS V4.1.1 机械检查器（只读，不改文件）\n\
 \n\
 用法: egs-lint [选项] <路径>...\n\
   路径可以是 SKILL.md，或 skill 目录，或包含多个 skill 子目录的根目录。\n\
