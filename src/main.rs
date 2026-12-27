@@ -1,4 +1,4 @@
-// egs-lint — EGS V4.0.0 机械检查器（只读）
+// egs-lint — EGS V4.1.0 机械检查器（只读）
 // 只判硬约束（FAIL→退出码 1）；软指标只报数字（INFO）；WARN 不影响退出码。
 // 不判内容好坏：DUTY 越界、L1/L2/L3、触发词语义仍由 EGS 审查（AI）做。
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-const SPEC: &str = "EGS 4.0.0";
+const SPEC: &str = "EGS 4.1.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALLOWED_TOP: &[&str] = &[
@@ -777,33 +777,63 @@ fn lint_skill(path: &Path) -> Report {
         checks.push(Check::fail("H3", "版本", v_issues.join("；")));
     }
 
-    // ── H4 单文件 ──
+    // ── H4 单正文（允许程序化配套）──
     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("SKILL.md").to_string();
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut others: Vec<String> = Vec::new();
+    let mut docs: Vec<String> = Vec::new();
+    let mut progs: Vec<String> = Vec::new();
     let mut h4_err: Option<String> = None;
+    const DOC_NAMES: &[&str] = &["references", "reference", "docs", "doc"];
+    const DOC_EXTS: &[&str] = &["md", "mdx", "txt", "rst", "pdf", "doc", "docx"];
     match fs::read_dir(dir) {
         Ok(rd) => {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n != fname {
-                    others.push(n);
+                if n == fname {
+                    continue;
+                }
+                let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let lower = n.to_ascii_lowercase();
+                if is_dir {
+                    if DOC_NAMES.contains(&lower.as_str()) {
+                        docs.push(format!("{}/", n));
+                    } else {
+                        progs.push(format!("{}/", n));
+                    }
+                } else {
+                    let ext = lower.rsplit('.').next().unwrap_or("");
+                    if DOC_EXTS.contains(&ext) {
+                        docs.push(n);
+                    } else {
+                        progs.push(n);
+                    }
                 }
             }
         }
         Err(e) => h4_err = Some(format!("读目录失败：{}", e)),
     }
-    others.sort();
+    docs.sort();
+    progs.sort();
     if let Some(e) = h4_err {
-        checks.push(Check::fail("H4", "单文件", e));
-    } else if !others.is_empty() {
+        checks.push(Check::fail("H4", "单正文", e));
+    } else if !docs.is_empty() {
         checks.push(Check::fail(
             "H4",
-            "单文件",
-            format!("目录内还有 {} 项：{}", others.len(), others.join(", ")),
+            "单正文",
+            format!(
+                "除 SKILL.md 外还有文档 {} 项：{}（正文只许 SKILL.md；程序化配套可留，见 PROG）",
+                docs.len(),
+                docs.join(", ")
+            ),
         ));
+    } else if progs.is_empty() {
+        checks.push(Check::pass("H4", "单正文", "目录只有 SKILL.md".to_string()));
     } else {
-        checks.push(Check::pass("H4", "单文件", "目录只有 SKILL.md".to_string()));
+        checks.push(Check::pass(
+            "H4",
+            "单正文",
+            format!("SKILL.md + 程序化配套 {} 项：{}", progs.len(), progs.join(", ")),
+        ));
     }
 
     // ── H5 绝对路径 ──
@@ -1153,7 +1183,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn usage() {
     println!(
-        "egs-lint {} — EGS V4.0.0 机械检查器（只读，不改文件）\n\
+        "egs-lint {} — EGS V4.1.0 机械检查器（只读，不改文件）\n\
 \n\
 用法: egs-lint [选项] <路径>...\n\
   路径可以是 SKILL.md，或 skill 目录，或包含多个 skill 子目录的根目录。\n\
@@ -1165,7 +1195,7 @@ fn usage() {
   -V, --version   显示版本\n\
 \n\
 退出码: 0 全部硬项通过 · 1 有硬项 FAIL · 2 用法/读取错误\n\
-只判硬项: H1 frontmatter · H2 name · H3 版本 · H4 单文件 · H5 绝对路径 · H6 键 · H7 触发词\n\
+只判硬项: H1 frontmatter · H2 name · H3 版本 · H4 单正文 · H5 绝对路径 · H6 键 · H7 触发词\n\
 软项（行数/出口/键计数）只报数字，不影响退出码。",
         VERSION
     );
