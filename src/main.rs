@@ -1,4 +1,4 @@
-// egs-lint — EGS V3.7.2 机械检查器（只读）
+// egs-lint — EGS V4.0.0 机械检查器（只读）
 // 只判硬约束（FAIL→退出码 1）；软指标只报数字（INFO）；WARN 不影响退出码。
 // 不判内容好坏：DUTY 越界、L1/L2/L3、触发词语义仍由 EGS 审查（AI）做。
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-const SPEC: &str = "EGS 3.7.2";
+const SPEC: &str = "EGS 4.0.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALLOWED_TOP: &[&str] = &[
@@ -502,7 +502,7 @@ fn count_lines(lines: &[&str], start: usize) -> (usize, usize) {
     (body, skipped)
 }
 
-/// 流程节范围：只认标题含「流程」的 `##` 节；没有则退回全文
+/// 流程节范围：只认标题含「流程」的 `##` 节；没有则 None（不检查步骤）
 fn flow_range(lines: &[&str], start: usize) -> Option<(usize, usize)> {
     let mut s: Option<usize> = None;
     for i in start..lines.len() {
@@ -520,7 +520,9 @@ fn flow_range(lines: &[&str], start: usize) -> Option<(usize, usize)> {
 }
 
 fn scan_steps(lines: &[&str], start: usize) -> (usize, Vec<usize>) {
-    let (a, section_end) = flow_range(lines, start).unwrap_or((start, lines.len()));
+    let Some((a, section_end)) = flow_range(lines, start) else {
+        return (0, Vec::new());
+    };
     let mut step_idx: Vec<usize> = Vec::new();
     let mut in_code = false;
     for i in a..section_end {
@@ -863,12 +865,12 @@ fn lint_skill(path: &Path) -> Report {
     // ── INFO ──
     let (body, skipped) = count_lines(&lines, scan_start);
     infos.push(format!(
-        "INFO 行数：总 {} · 正文非空 {}（代码块/表 {} 行不计；软指标 ≤60）",
+        "INFO 行数：总 {} · 正文非空 {}（代码块/表 {} 行不计）",
         total_lines, body, skipped
     ));
     let (nsteps, missing) = scan_steps(&lines, scan_start);
     if nsteps == 0 {
-        infos.push("INFO 步骤：未识别到编号步骤".to_string());
+        infos.push("INFO 步骤：无「流程」节或未编号（跳过）".to_string());
     } else if missing.is_empty() {
         infos.push(format!("INFO 步骤：{} 步，均含「出口」", nsteps));
     } else {
@@ -1151,7 +1153,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn usage() {
     println!(
-        "egs-lint {} — EGS V3.7.2 机械检查器（只读，不改文件）\n\
+        "egs-lint {} — EGS V4.0.0 机械检查器（只读，不改文件）\n\
 \n\
 用法: egs-lint [选项] <路径>...\n\
   路径可以是 SKILL.md，或 skill 目录，或包含多个 skill 子目录的根目录。\n\
