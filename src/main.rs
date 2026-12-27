@@ -554,6 +554,104 @@ fn scan_steps(lines: &[&str], start: usize) -> (usize, Vec<usize>) {
     (total, missing)
 }
 
+// ───────────────────────── H4 配套分类 ─────────────────────────
+
+const DOC_NAMES: &[&str] = &["references", "reference", "docs", "doc"];
+const DOC_EXTS: &[&str] = &["md", "mdx", "txt", "rst", "pdf", "doc", "docx"];
+const PROG_NAMES: &[&str] = &[
+    "Makefile", "makefile", "Dockerfile", "Containerfile", "Justfile", "justfile", "CMakeLists.txt",
+    "requirements.txt", "gradlew", "mvnw",
+];
+const PROG_EXTS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "py", "pyw", "js", "mjs", "cjs", "ts", "rb",
+    "pl", "pm", "lua", "php", "rs", "go", "java", "kt", "kts", "c", "cc", "cpp", "cxx", "h", "hh",
+    "hpp", "cs", "swift", "dart", "scala", "exe", "jar", "so", "dll", "dylib", "wasm", "pyc",
+    "class", "toml", "json", "yaml", "yml", "lock", "mod", "sum", "gradle", "mk", "cmake",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    Doc,
+    Prog,
+    Other,
+}
+
+/// 单个文件分类：点文件放行 → 白名单优先于文档后缀 → 文档后缀 → 程序化后缀/可执行位 → 其余。
+fn classify_file(name: &str, path: &Path) -> FileKind {
+    if name.starts_with('.') {
+        return FileKind::Prog;
+    }
+    if PROG_NAMES.contains(&name) {
+        return FileKind::Prog;
+    }
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    if DOC_EXTS.contains(&ext) {
+        FileKind::Doc
+    } else if PROG_EXTS.contains(&ext) || is_executable(path) {
+        FileKind::Prog
+    } else {
+        FileKind::Other
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum DirScan {
+    Doc { hits: Vec<String> },
+    Other { hits: Vec<String> },
+    Empty,
+    Clean,
+}
+
+/// 递归扫描子目录：文档文件/文档目录命中归 Doc；非程序化配套文件归 Other；无任何文件归 Empty；其余 Clean。
+fn scan_dir(dir: &Path) -> DirScan {
+    let mut docs: Vec<String> = Vec::new();
+    let mut others: Vec<String> = Vec::new();
+    let mut files = 0usize;
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return DirScan::Empty,
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let n = e.file_name().to_string_lossy().to_string();
+        let lower = n.to_ascii_lowercase();
+        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(p.is_dir());
+        if is_dir {
+            if DOC_NAMES.contains(&lower.as_str()) {
+                docs.push(format!("{}/", n));
+            } else {
+                match scan_dir(&p) {
+                    DirScan::Doc { hits } => {
+                        docs.append(&mut hits.into_iter().map(|h| format!("{}/{}", n, h)).collect());
+                    }
+                    DirScan::Other { hits } => {
+                        others.append(&mut hits.into_iter().map(|h| format!("{}/{}", n, h)).collect());
+                    }
+                    DirScan::Empty => others.push(format!("{}/（空目录）", n)),
+                    DirScan::Clean => files += 1,
+                }
+            }
+        } else {
+            files += 1;
+            match classify_file(&n, &p) {
+                FileKind::Doc => docs.push(n),
+                FileKind::Prog => {}
+                FileKind::Other => others.push(n),
+            }
+        }
+    }
+    if !docs.is_empty() {
+        DirScan::Doc { hits: docs }
+    } else if !others.is_empty() {
+        DirScan::Other { hits: others }
+    } else if files == 0 {
+        DirScan::Empty
+    } else {
+        DirScan::Clean
+    }
+}
+
 #[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -797,17 +895,6 @@ fn lint_skill(path: &Path) -> Report {
     let mut progs: Vec<String> = Vec::new();
     let mut others: Vec<String> = Vec::new();
     let mut h4_err: Option<String> = None;
-    const DOC_NAMES: &[&str] = &["references", "reference", "docs", "doc"];
-    const DOC_EXTS: &[&str] = &["md", "mdx", "txt", "rst", "pdf", "doc", "docx"];
-    const PROG_NAMES: &[&str] = &[
-        "Makefile", "makefile", "Dockerfile", "Containerfile", "Justfile", "justfile", "CMakeLists.txt",
-    ];
-    const PROG_EXTS: &[&str] = &[
-        "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "py", "pyw", "js", "mjs", "cjs", "ts", "rb",
-        "pl", "pm", "lua", "php", "rs", "go", "java", "kt", "kts", "c", "cc", "cpp", "cxx", "h", "hh",
-        "hpp", "cs", "swift", "dart", "scala", "exe", "jar", "so", "dll", "dylib", "wasm", "pyc",
-        "class", "toml", "json", "yaml", "yml", "lock", "mod", "sum", "gradle", "mk", "cmake",
-    ];
     match fs::read_dir(dir) {
         Ok(rd) => {
             for e in rd.flatten() {
@@ -815,24 +902,31 @@ fn lint_skill(path: &Path) -> Report {
                 if n == fname {
                     continue;
                 }
-                let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                let p = e.path();
+                let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(p.is_dir());
                 let lower = n.to_ascii_lowercase();
                 if is_dir {
                     if DOC_NAMES.contains(&lower.as_str()) {
                         docs.push(format!("{}/", n));
-                    } else {
-                        progs.push(format!("{}/", n));
+                        continue;
                     }
-                } else if PROG_NAMES.contains(&n.as_str()) {
-                    progs.push(n);
+                    match scan_dir(&p) {
+                        DirScan::Doc { hits } => {
+                            let leaf = hits.iter().find(|h| !h.ends_with('/')).cloned().unwrap_or_default();
+                            docs.push(format!("{}/（含文档 {}）", n, leaf));
+                        }
+                        DirScan::Other { hits } => {
+                            let leaf = hits.iter().find(|h| !h.ends_with('/')).cloned().unwrap_or_default();
+                            others.push(format!("{}/（含非程序化配套 {}）", n, leaf));
+                        }
+                        DirScan::Empty => others.push(format!("{}/（空目录）", n)),
+                        DirScan::Clean => progs.push(format!("{}/", n)),
+                    }
                 } else {
-                    let ext = lower.rsplit('.').next().unwrap_or("");
-                    if DOC_EXTS.contains(&ext) {
-                        docs.push(n);
-                    } else if PROG_EXTS.contains(&ext) || is_executable(&e.path()) {
-                        progs.push(n);
-                    } else {
-                        others.push(n);
+                    match classify_file(&n, &p) {
+                        FileKind::Doc => docs.push(n),
+                        FileKind::Prog => progs.push(n),
+                        FileKind::Other => others.push(n),
                     }
                 }
             }
