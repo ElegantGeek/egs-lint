@@ -1,4 +1,4 @@
-// egs-lint — EGS V4.1.2 机械检查器（只读）
+// egs-lint — EGS V4.1.3 机械检查器（只读）
 // 只判硬约束（FAIL→退出码 1）；软指标只报数字（INFO）；WARN 不影响退出码。
 // 不判内容好坏：DUTY 越界、L1/L2/L3、触发词语义仍由 EGS 审查（AI）做。
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-const SPEC: &str = "EGS 4.1.2";
+const SPEC: &str = "EGS 4.1.3";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALLOWED_TOP: &[&str] = &[
@@ -1311,7 +1311,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn usage() {
     println!(
-        "egs-lint {} — EGS V4.1.2 机械检查器（只读，不改文件）\n\
+        "egs-lint {} — EGS V4.1.3 机械检查器（只读，不改文件）\n\
 \n\
 用法: egs-lint [选项] <路径>...\n\
   路径可以是 SKILL.md，或 skill 目录，或包含多个 skill 子目录的根目录。\n\
