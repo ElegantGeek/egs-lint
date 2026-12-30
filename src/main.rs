@@ -1,4 +1,4 @@
-// egs-lint — EGS V4.1.3 机械检查器（只读）
+// egs-lint — EGS V5.0.0 机械检查器（只读）
 // 只判硬约束（FAIL→退出码 1）；软指标只报数字（INFO）；WARN 不影响退出码。
 // 不判内容好坏：DUTY 越界、L1/L2/L3、触发词语义仍由 EGS 审查（AI）做。
 
@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-const SPEC: &str = "EGS 4.1.3";
+const SPEC: &str = "EGS 5.0.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALLOWED_TOP: &[&str] = &[
@@ -1020,6 +1020,28 @@ fn lint_skill(path: &Path) -> Report {
         checks.push(Check::fail("H7", "触发词", trig_issues.join("；")));
     }
 
+    // ── H8 简介一句话（EGS 5.0 软项：不合格只 WARN）──
+    if fm_opt.is_some() {
+        let intro_raw = match desc.find("触发词") {
+            Some(i) => &desc[..i],
+            None => desc.as_str(),
+        };
+        let intro = intro_raw.trim();
+        let n = intro.chars().filter(|c| matches!(c, '。' | '！' | '？' | '!' | '?')).count();
+        let body_t = intro
+            .trim_end_matches(|c| matches!(c, '。' | '！' | '？' | '!' | '?' | '；' | ';' | ' ' | '\t' | '，' | ','))
+            .trim();
+        if body_t.is_empty() {
+            checks.push(Check::warn("H8", "简介一句话", "description 缺简介（V<版本> · 一句话简介）".to_string()));
+        } else if n > 1 {
+            checks.push(Check::warn("H8", "简介一句话", format!("简介 {} 句（EGS 5.0 标准：一句话、简洁明了）", n)));
+        } else {
+            checks.push(Check::pass("H8", "简介一句话", format!("一句话（{} 字）", body_t.chars().count())));
+        }
+    } else {
+        checks.push(Check::warn("H8", "简介一句话", "frontmatter 不可解析，取不到 description".to_string()));
+    }
+
     // ── INFO ──
     let (body, skipped) = count_lines(&lines, scan_start);
     infos.push(format!(
@@ -1311,7 +1333,7 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn usage() {
     println!(
-        "egs-lint {} — EGS V4.1.3 机械检查器（只读，不改文件）\n\
+        "egs-lint {} — EGS V5.0.0 机械检查器（只读，不改文件）\n\
 \n\
 用法: egs-lint [选项] <路径>...\n\
   路径可以是 SKILL.md，或 skill 目录，或包含多个 skill 子目录的根目录。\n\
@@ -1324,7 +1346,7 @@ fn usage() {
 \n\
 退出码: 0 全部硬项通过 · 1 有硬项 FAIL · 2 用法/读取错误\n\
 只判硬项: H1 frontmatter · H2 name · H3 版本 · H4 单正文 · H5 绝对路径 · H6 键 · H7 触发词\n\
-软项（行数/出口/键计数）只报数字，不影响退出码。",
+软项（H8 简介一句话 / 行数 / 出口 / 键计数）只报提示，不影响退出码。",
         VERSION
     );
 }
